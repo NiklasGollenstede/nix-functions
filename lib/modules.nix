@@ -21,10 +21,10 @@ in rec {
     });
 
     # Same. Much less verbose, but requires merge.v2 in 25.11:
-    types.addArgsToSubmodule' = submoduleType: submoduleType {
+    types.addArgsToSubmodule' = submoduleType: submoduleType // {
         merge = mkMergeV2Compat (args: let
             result = submoduleType.merge.v2 args;
-            inherit (result.valueMeta.configuration) configuration;
+            inherit (result.valueMeta) configuration;
         in result // {
             value = result.value // { _module = configuration._module // { _type = "moduleMeta"; inherit (configuration) extendModules options type; }; };
         });
@@ -42,7 +42,7 @@ in rec {
     types.attrsOfSubmodules = modulesOrArgs: (let
         args = if lib.isAttrs modulesOrArgs then modulesOrArgs else { modules = modulesOrArgs; what = 0; };
         modules = args.modules; coerce = args.coerce or { };
-        submoduleType = types.addArgsToSubmodule (lib.types.submodule modules);
+        submoduleType = (if lib.trivial.release < "26.11" then types.addArgsToSubmodule else types.addArgsToSubmodule') (lib.types.submodule modules);
         elemType = lib.types.nullOr (if coerce == { } then submoduleType else lib.types.coercedTo coerce.from coerce.by submoduleType);
         attrsType = lib.types.attrsWith { elemType = elemType; lazy = false; };
 

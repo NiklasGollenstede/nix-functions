@@ -73,6 +73,18 @@ run-test --flag-a --no-flag-b pos1 --flag-b --no-flag-a      -c foo --dup-e=1   
 run-test --flag-a --no-flag-b pos1 --flag-b --no-flag-a --opt-c=foo --dup-e=1 --dup-s=once --dup-e=2      -f x      -f '' --dup-f=3 --dup-f=4      -c bar pos2 --opt-d=baz      -e 5 --dup-f=6 || failed
 { ! run-test --undeclared ; } || failed
 
+# »argsFromFile«: named args spliced in place, comments/blank lines skipped, »read« escapes, missing-file prefixes, invalid lines rejected
+tmpFile=$( mktemp ) && trap 'rm -f "$tmpFile"' EXIT || exit
+printf '%s\n' '  # comment' '' '--dup-e=2' '  --opt-c=foo\ ' '--dup-s=once\' 'd' > "$tmpFile"
+function run-file-test { (
+    exitCodeOnError=2 shortArgsAre=FlAgS dupOptsAre=lists argsFromFile=args-from-file generic-arg-parse "$@" || exit
+    unset 'args[args-from-file]' ; declare -p args argv argv_dup_e
+) }
+[[ $( run-file-test --dup-e=1 --args-from-file="$tmpFile" --dup-e=3 --args-from-file='?/nonexistent' pos ) == "$( declare -A args=([opt-c]='foo ' [dup-s]=onced [dup-e]=3 ) ; declare -a argv=( pos ) argv_dup_e=( 1 2 ) ; declare -p args argv argv_dup_e )" ]] || failed
+{ ! run-file-test --args-from-file=/nonexistent 2>/dev/null ; } || failed
+[[ $( run-file-test --args-from-file='#/nonexistent' 2>&1 >/dev/null ) == Warning:* ]] || failed
+for bad in pos -a -- --args-from-file=x ; do echo "$bad" > "$tmpFile" ; { ! run-file-test --args-from-file="$tmpFile" 2>/dev/null ; } || failed ; done
+
 summary='this should be about one line of text. Maybe even two, printed exactly as passed, but not more than that. It should be printed before the usage line.'
 # spellchecker: disable
 details='

@@ -143,9 +143,14 @@ in rec {
         except = [ "default" ]; default = dir: importPkgsDefs inputs dir opts;
     } // opts // { filter = lib.isFunction; });
 
+    # Tests: a »NAME.test.sh« next to »NAME.sh« (and those next to the »common« scripts) become the script package's »passthru.test«, a program that runs each of them (with its arguments) in a separate bash, after the »testCommon« scripts (e.g. a test library). They are processed like the scripts, with the tested package as additional context »package« (e.g. »@{package}«). Example: »nix run .#NAME.test«.
     importScripts = inputs: dir: opts@{
-        except ? [ ], common ? [ ],
-    ... }: ( # (recurse implicitly)
+        except ? [ ], common ? [ ], testCommon ? [ ],
+    ... }: let
+        files = builtins.removeAttrs (getFilesExt "sh(.md)?" dir) (opts.exclude or [ ]);
+        toStore = path: if lib.isString path && (builtins.substring 0 1 path != "/") then builtins.path { path = "${dir}/${path}"; } else path;
+        testOf = path: let test = lib.removeSuffix ".sh" (if lib.isString path && (builtins.substring 0 1 path != "/") then "${dir}/${path}" else toString path) + ".test.sh"; in if builtins.pathExists test then [ (builtins.path { path = test; }) ] else [ ];
+    in ( # (recurse implicitly)
         builtins.mapAttrs (name: _: importScripts inputs "${dir}/${name}" opts) (lib.filterAttrs (__: _:_ == "directory") (builtins.removeAttrs (builtins.readDir dir) (opts.except or [ ])))
     ) // ( # (recurse explicitly)
         builtins.mapAttrs (name: path: import path "${dir}/${name}" inputs) (builtins.removeAttrs (getNixDirs dir) (opts.except or [ ]))
@@ -156,20 +161,31 @@ in rec {
             context ? { }, preScript ? "", postScript ? "",
         }: let
             path' = builtins.path { path = path; }; # (don't rebuild the script on every change to the repo)
-            common' = map (path: if lib.isString path && (builtins.substring 0 1 path != "/") then builtins.path { path = "${dir}/${path}"; } else path) common;
-            scripts = substituteImplicit { inherit helpers pkgs; scripts = common' ++ [ path' ]; context = {
+            common' = map toStore common; context' = {
                 dirname = dir; inherit inputs pkgs lib; outputs = inputs.self;
-            } // (opts.context or { }) // context; };
+            } // (opts.context or { }) // context;
+            scripts = substituteImplicit { inherit helpers pkgs; scripts = common' ++ [ path' ]; context = context'; };
+            mkTestScripts = package: test: (substituteImplicit { inherit helpers pkgs; scripts = (map toStore testCommon) ++ [ test ]; context = context' // { inherit package; }; });
+            tests = (lib.concatMap testOf common) ++ (testOf path);
+            mkTest = package: writeShellScriptBin "${name}-test" ''
+                failed=0 ; for test in ${lib.concatMapStringsSep " " (test: (mkTestScripts package test).scriptsDir) tests} ; do
+                    name=$( echo "$test"/*.test.sh ) ; name=''${name##*/} ; echo "=== ''${name#*-}"
+                    "$BASH" "$test"/__main__ "$@" || failed=1
+                done ; exit $failed
+            '';
         in (
             (writeShellScriptBin name ''
                 source ${bash.generic-arg-parse}
                 source ${bash.generic-arg-verify}
                 source ${bash.generic-arg-help}
                 ${preScript}${"\n"}${scripts}${"\n"}${postScript}
-            '').overrideAttrs (old: { passthru = { inherit scripts; src = path'; common = common'; }; })
+            '').overrideAttrs (final: old: { passthru = {
+                inherit scripts; src = path'; common = common';
+                test = if tests == [ ] then null else mkTest final.finalPackage;
+            }; })
         );
         inherit name; script = path;
-    })) (builtins.removeAttrs (getFilesExt "sh(.md)?" dir) (opts.exclude or [ ])));
+    })) (lib.filterAttrs (name: _: !(lib.hasSuffix ".test" name)) files));
 
     # Imports »inputs.nixpkgs« and instantiates it with all default ».overlay(s)« provided by »inputs.*«.
     importPkgs = inputs: args: import inputs.nixpkgs ({
@@ -229,7 +245,7 @@ in rec {
         packages = (if builtins.isList what then builtins.listToAttrs (map (name: { inherit name; value = pkgs.${name}; }) what) else what pkgs)
         // (if default != null then { default = if builtins.isString default then pkgs.${default} else default pkgs; } else { });
     in if asApps then builtins.mapAttrs (_: pkg: let bin = pkg.bin or pkg.out or pkg; in {
-        type = "app"; derivation = pkg; meta = if pkg?meta.description then { description = pkg.meta.description; } else { };
+        type = "app"; meta = { derivation = pkg; } // (lib.optionalAttrs (pkg?meta.description) { description = pkg.meta.description; });
         program = if pkg?meta.mainProgram then "${bin}/bin/${pkg.meta.mainProgram}" else "${bin}";
     }) packages else packages);
 
@@ -335,7 +351,7 @@ in rec {
     #  Each leaf is either a function that receives the existing extension package and returns its replacement, or directly the replacement package.
     #  Overrides for extensions that don't exist (in the set prior to overriding) in a set are ignored (for that set).
     #  Example:
-    #    nixpkgs.overlays = lib.mkAfter [ (lib.blinders.mkVSCodeExtensionsOverlay { foo.bar = ext: ext.overrideAttrs (old: { ... }); }) ];
+    #    nixpkgs.overlays = lib.mkAfter [ (lib.fun.mkVSCodeExtensionsOverlay { foo.bar = ext: ext.overrideAttrs (old: { ... }); }) ];
     mkVSCodeExtensionsOverlay = overrides: let
         patchSet = oldSets: let
             overrides' = if lib.isFunction overrides then overrides oldSets else overrides;
