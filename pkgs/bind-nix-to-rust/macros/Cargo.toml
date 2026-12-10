@@ -1,0 +1,10 @@
+[package]
+name = "bind-nix-to-rust-macros"
+version = "0.1.0"
+edition = "2021"
+description = "Implementation detail of `bind-nix-to-rust`."
+license = "MIT"
+repository = "https://github.com/NiklasGollenstede/nix-functions"
+
+[lib]
+proc-macro = true

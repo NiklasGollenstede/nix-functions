@@ -7,6 +7,7 @@ The functions are defined in [`./lib/`](./lib/) and are each individually docume
 [`./lib/flakes.nix`](./lib/flakes.nix) defines functions that help when writing Nix flakes (inputs, internal structure, outputs) -- see [`./example/template/`](./example/template/) for a usage example.
 [`./lib/imports.nix`](./lib/imports.nix) provides some lower-level import logic.
 [`./lib/scripts.nix`](./lib/scripts.nix) defines functions that can be used to generate (bash) scripts; `substituteImplicit` provides a structured way to use Nix values in bash scripts.
+[`./lib/rust.nix`](./lib/rust.nix) defines `bindNixToRust`, which (together with the Rust crate in [`./pkgs/bind-nix-to-rust/`](./pkgs/bind-nix-to-rust/)) does something similar for Rust programs: `nix!(<expr>)` macros in the Rust source are evaluated in Nix, and bound to the program at run time via a JSON file.
 The functions in [`./lib/vars.nix`](./lib/vars.nix) do all sorts of Nix value transformations, and [`./lib/misc.nix`](./lib/misc.nix) contains the few things that didn't fit in any of the other categories.
 
 
