@@ -27,7 +27,9 @@ in rec {
         narHash = lib.fileContents (runCommand "${name}-patched-narHash" { } ''
             ${lib.getExe nix} --extra-experimental-features nix-command --offline hash path ${patched.outPath} >$out
         '');
-        sourceInfo = (input.sourceInfo or input) // { inherit (patched) outPath; inherit narHash; }; # (keeps (short)rev, which is not really correct, but nixpkgs' rev is used in NixOS generation names)
+        # The patched source as content-addressed path, like that of a fetched input (»/nix/store/<hash of the narHash>-source«), so that Nix uses it as is when it is passed as flake input (e.g. in the registry), instead of copying (hashing) it to such a path on every evaluation:
+        source = runCommand "source" { outputHashMode = "recursive"; outputHash = narHash; } "cp -r ${patched.outPath} $out";
+        sourceInfo = (input.sourceInfo or input) // { inherit (source) outPath; inherit narHash; }; # (keeps (short)rev, which is not really correct, but nixpkgs' rev is used in NixOS generation names)
         extraSourceInfo = { unpatched = input; patches = patches'; }; # include these in the explicit sourceInfo only
         dir = if input?sourceInfo.outPath && lib.hasPrefix input.sourceInfo.outPath input.outPath then lib.removePrefix input.sourceInfo.outPath input.outPath else ""; # this should work starting with nix version 2.14 (before, they are the same path)
     in (
@@ -36,9 +38,9 @@ in rec {
         # A flake has »outputs // sourceInfo // { _type = "flake"; inputs; outputs; sourceInfo; }«, where »inputs« is what's passed to the outputs function without »self«, and »outputs« is the result of calling the outputs function. (See »_type = "flake"« in https://github.com/NixOS/flake-compat/blob/master/default.nix)
         # Since nix v2.14, the direct »outPath« has the relative location of the »dir« containing the »flake.nix« as suffix (if not "").
         if (!input?sourceInfo) then extraSourceInfo // sourceInfo else (let
-            outputs = (import "${patched.outPath}${dir}/flake.nix").outputs ({ inherit self; } // input.inputs);
+            outputs = (import "${source.outPath}${dir}/flake.nix").outputs ({ inherit self; } // input.inputs);
             self = (builtins.mapAttrs (name: _: outputs.${name}) input) # this ensures that the attr names are known without importing, and thus without actually patching
-            // sourceInfo // { _type = "flake"; outPath = "${patched.outPath}${dir}"; inherit (input) inputs; inherit outputs; sourceInfo = extraSourceInfo // sourceInfo; };
+            // sourceInfo // { _type = "flake"; outPath = "${source.outPath}${dir}"; inherit (input) inputs; inherit outputs; sourceInfo = extraSourceInfo // sourceInfo; };
         in self)
     )) else input) inputs);
 
